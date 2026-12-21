@@ -1,10 +1,12 @@
 import { isVersionLessThan } from '@scalar/helpers/general/compare-versions'
 import { getCookieSerializationError } from '@scalar/helpers/http/get-cookie-serialization-error'
+import { isObjectLike } from '@scalar/helpers/object/is-object'
 import { replacePathVariables } from '@scalar/helpers/regex/replace-variables'
 import type { HarRequest } from '@scalar/types/snippetz'
 
 import {
   assertReservedPathUrl,
+  encodePathParameter,
   hasPathDotSegment,
   includesUndefinedPathPrefix,
   serializePathParameter,
@@ -42,6 +44,31 @@ type ProcessedParameters = {
   cookies: HarRequest['cookies']
   /** Whether serialized cookie-style values require a complete Cookie header. */
   hasCookieStyleEntries: boolean
+}
+
+/** Splits out {{environment}} references, which snippets keep readable as in server URLs. */
+const ENVIRONMENT_VARIABLE = /({{(?:[^{}]|{[^{}]*})*}})/
+
+/** Encodes a path value the way Test Request sends it, leaving placeholders untouched. */
+const encodeSimplePathValue = (name: string, value: string): string =>
+  value === `{${name}}`
+    ? value
+    : value
+        .split(ENVIRONMENT_VARIABLE)
+        .map((part, index) => (index % 2 ? part : encodePathParameter(part)))
+        .join('')
+
+/** Encodes each item before the style adds its delimiters, so commas and equals signs stay literal. */
+const encodePathItems = (name: string, value: unknown): unknown => {
+  const encode = (item: unknown): unknown =>
+    item === null || item === undefined ? item : encodeSimplePathValue(name, String(item))
+  if (Array.isArray(value)) {
+    return value.map(encode)
+  }
+  if (isObjectLike(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [encode(key), encode(item)]))
+  }
+  return encode(value)
 }
 
 /** Ensures we don't have any references in the parameters */
@@ -305,7 +332,9 @@ export const processParameters = ({
             serializeReservedPathParameter(param.name, { value: paramValue, style, explode }),
           )
         } else {
-          const value = style === 'simple' ? serializeSimpleStyle(paramValue, explode) : paramValue
+          // Encode like Test Request so a copied sample requests the same path.
+          const encoded = encodePathItems(param.name, paramValue)
+          const value = style === 'simple' ? serializeSimpleStyle(encoded, explode) : encoded
           substitutePathParameter(param.name, String(value))
         }
         break

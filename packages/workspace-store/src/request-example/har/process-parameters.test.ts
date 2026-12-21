@@ -227,6 +227,64 @@ describe('parameter styles', () => {
     },
   )
 
+  it.each([
+    { value: 'report 2026/q1.pdf', expected: 'report%202026%2Fq1.pdf' },
+    { value: 'x%y&z', expected: 'x%25y%26z' },
+  ])('encodes simple path parameter $value like the client', ({ value, expected }) => {
+    const parameter: ParameterObject = {
+      name: 'name',
+      in: 'path',
+      required: true,
+      schema: { type: 'string' },
+      example: value,
+    }
+    const path = '/files/{name}'
+    const { request } = requestFactory({
+      exampleName: 'default',
+      method: 'get',
+      path,
+      environment: { color: '#FFFFFF', variables: [] },
+      globalCookies: [],
+      proxyUrl: '',
+      server: { url: 'https://example.com' },
+      defaultHeaders: {},
+      isElectron: false,
+      selectedSecuritySchemes: [],
+      operation: { parameters: [parameter] },
+    })
+    const built = buildRequest(request, { envVariables: {} })
+    if (!built.ok) {
+      throw new Error('Expected a successful request')
+    }
+    const snippet = runProcessParameters({
+      harRequest: createHarRequest(`https://example.com${path}`),
+      parameters: [parameter],
+    })
+
+    expect(snippet.url).toBe(`https://example.com/files/${expected}`)
+    expect(String(built.data.requestPayload[0])).toBe(snippet.url)
+  })
+
+  it('encodes simple path parameter items but keeps their delimiters', () => {
+    const result = runProcessParameters({
+      harRequest: createHarRequest('https://example.com/files/{name}'),
+      parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'array' }, example: ['a b', 'c/d'] }],
+    })
+
+    expect(result.url).toBe('https://example.com/files/a%20b,c%2Fd')
+  })
+
+  it('keeps environment variables readable in simple path parameters', () => {
+    const result = runProcessParameters({
+      harRequest: createHarRequest('https://example.com/files/{name}'),
+      parameters: [
+        { name: 'name', in: 'path', required: true, schema: { type: 'string' }, example: 'a b/{{ tenant }}' },
+      ],
+    })
+
+    expect(result.url).toBe('https://example.com/files/a%20b%2F{{ tenant }}')
+  })
+
   it.each([false, true])('keeps cookie inputs unchanged with serialized cookies: %s', (includeSerialized) => {
     const harRequest = createHarRequest('https://example.com/')
     harRequest.headers = [{ name: 'Cookie', value: 'session=existing' }]
